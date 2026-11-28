@@ -98,7 +98,7 @@
       <div class="countdown" id="countdown" role="status"></div>
     </header>
 
-    <section class="grid" id="grid" aria-label="Okienka adventného kalendára"></section>
+    <section class="grid" id="grid" aria-label="Okienka adventného kalendára"><canvas id="piles" aria-hidden="true"></canvas></section>
 
     <footer class="foot">
       <p class="sig" id="signature"></p>
@@ -107,6 +107,7 @@
   </main>
 
   <canvas id="fx" aria-hidden="true"></canvas>
+  <canvas id="pfx" aria-hidden="true"></canvas>
 
   <button class="sound" id="sound" type="button" aria-label="Zvuk zapnutý" title="Zvuk"></button>
 
@@ -134,7 +135,7 @@
       <p class="lock-text">Adventný kalendár len pre jednu výnimočnú osobu. Zadaj heslo, ktoré ti prezradím.</p>
       <label class="field">
         <span class="sr">Heslo</span>
-        <input id="pass" type="password" placeholder="Heslo" autocomplete="current-password" autocapitalize="none" spellcheck="false" required>
+        <input id="pass" type="password" placeholder="Heslo" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" required>
         <button type="button" class="eye" id="eye" aria-label="Zobraziť heslo"></button>
       </label>
       <p class="hint" id="hint" hidden></p>
@@ -149,10 +150,10 @@
     <div class="modal-backdrop" data-close></div>
     <div class="ticket-wrap" role="dialog" aria-modal="true" aria-labelledby="tTitle">
       <article class="ticket" id="ticket">
-        <button class="close" type="button" data-close aria-label="Zavrieť">&times;</button>
+        <button class="close" type="button" data-close aria-label="Zavrieť"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
         <div class="ticket-top">
           <span class="ticket-no" id="tNo">Kupón č. 1</span>
-          <span class="ticket-date" id="tDate">1. december</span>
+          <span class="ticket-date" id="tDate">1. decembra</span>
         </div>
         <div class="ticket-body">
           <div class="ticket-icon" id="tIcon"></div>

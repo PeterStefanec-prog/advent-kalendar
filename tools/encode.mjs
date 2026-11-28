@@ -1,17 +1,23 @@
 // Zašifruje tools/kupony.json heslom a zapíše ../data.js
-// Použitie:  node tools/encode.mjs "tvoje-heslo"
+// Použitie:  node tools/encode.mjs "tvoje-heslo"   (alebo ADVENT_PASS=... node tools/encode.mjs)
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const password = process.argv[2];
+const password = (process.argv[2] ?? process.env.ADVENT_PASS ?? '').trim();
 if (!password) {
   console.error('Chýba heslo.  node tools/encode.mjs "heslo"');
   process.exit(1);
 }
 
 const src = JSON.parse(await readFile(path.join(here, 'kupony.json'), 'utf8'));
+const fail = (m) => { console.error(`Chyba: ${m}`); process.exit(1); };
+if (!Number.isInteger(src.year)) fail('chýba "year"');
+for (let d = 1; d <= 24; d++) {
+  const c = src.days?.[d];
+  if (!c || !c.title || !c.text || !c.icon) fail(`okienko ${d}: chýba title, text alebo icon`);
+}
 const { subtle } = globalThis.crypto;
 const ITER = 250000;
 const salt = crypto.getRandomValues(new Uint8Array(16));
@@ -24,14 +30,19 @@ const key = await subtle.deriveKey(
 
 // fotky z tools/fotky/ sa vložia priamo do zašifrovaného obsahu (na GitHube nebudú viditeľné)
 const MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif' };
+let total = 0;
 for (const [day, c] of Object.entries(src.days)) {
   if (!c.photo || /^(data:|https?:)/.test(c.photo)) continue;
   const file = path.join(here, c.photo);
   const ext = path.extname(file).slice(1).toLowerCase();
-  const buf = await readFile(file);
+  if (!MIME[ext]) fail(`${c.photo}: použi .jpg, .png alebo .webp (HEIC z iPhonu nie)`);
+  let buf;
+  try { buf = await readFile(file); } catch { fail(`fotka ${c.photo} neexistuje`); }
+  total += buf.length;
   if (buf.length > 1.5e6) console.warn(`Pozor: fotka pre ${day}. deň má ${(buf.length / 1e6).toFixed(1)} MB, zmenši ju (napr. na 1200 px).`);
-  c.photo = `data:${MIME[ext] || 'image/jpeg'};base64,${buf.toString('base64')}`;
+  c.photo = `data:${MIME[ext]};base64,${buf.toString('base64')}`;
 }
+if (total > 8e6) console.warn(`Fotky majú spolu ${(total / 1e6).toFixed(1)} MB, stránka sa bude na mobile načítavať pomaly.`);
 
 const payload = new TextEncoder().encode(JSON.stringify({ pre: src.pre, od: src.od, days: src.days }));
 const ct = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv }, key, payload));

@@ -20,6 +20,9 @@
   const used = store.get(KEY.used, {});
   let soundOn = store.get(KEY.sound, true);
 
+  // iOS Safari zapne :active až keď existuje touchstart listener
+  document.addEventListener('touchstart', () => {}, { passive: true });
+
   /* ================= ikonky ================= */
   const ICONS = window.ADVENT_ICONS || {};
   const FALLBACK = '<path d="M24 8c1.2 8.5 7.5 14.8 16 16-8.5 1.2-14.8 7.5-16 16-1.2-8.5-7.5-14.8-16-16 8.5-1.2 14.8-7.5 16-16z"/>';
@@ -27,9 +30,16 @@
   const HEART = '<svg class="heart" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 20.4s-7.4-4.5-9.4-9.1A5 5 0 0 1 12 6.3a5 5 0 0 1 9.4 5c-2 4.6-9.4 9.1-9.4 9.1z"/></svg>';
 
   /* ================= dátum ================= */
+  const DEV = location.protocol === 'file:' || /^(localhost|127\.0\.0\.1|\[::1\]|192\.168\.|10\.)/.test(location.hostname);
   function today() {
-    const t = store.get(KEY.test, null);
-    if (t && /^\d{4}-\d{2}-\d{2}$/.test(t)) { const [y, m, d] = t.split('-').map(Number); return new Date(y, m - 1, d, 12); }
+    if (DEV) { // testovací dátum funguje len lokálne
+      let t = null;
+      try { t = localStorage.getItem(KEY.test); } catch { /* */ }
+      if (t) {
+        t = t.replace(/"/g, '');
+        if (/^\d{4}-\d{2}-\d{2}$/.test(t)) { const [y, m, d] = t.split('-').map(Number); return new Date(y, m - 1, d, 12); }
+      }
+    }
     return new Date();
   }
   const dayStart = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -41,6 +51,7 @@
   /* ================= šifrovanie ================= */
   const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
   async function decrypt(password) {
+    if (!window.crypto || !crypto.subtle) return 'insecure';
     try {
       const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
       const key = await crypto.subtle.deriveKey(
@@ -48,16 +59,23 @@
         base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
       const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(CFG.iv) }, key, fromB64(CFG.ct));
       return JSON.parse(new TextDecoder().decode(plain));
-    } catch { return null; }
+    } catch (e) { return e && e.name === 'OperationError' ? null : 'error'; }
   }
 
   /* ================= zvuk (jemné zvončeky) ================= */
   let actx = null;
-  function chime(kind = 'open') {
+  function primeAudio() {
     if (!soundOn) return;
     try {
       actx = actx || new (window.AudioContext || window.webkitAudioContext)();
       if (actx.state === 'suspended') actx.resume();
+    } catch { /* */ }
+  }
+  document.addEventListener('pointerdown', primeAudio, { once: true, capture: true });
+  function chime(kind = 'open') {
+    if (!soundOn) return;
+    try {
+      primeAudio();
       const sets = { locked: [523.3, 466.2], open: [784, 987.8, 1318.5], finale: [659.3, 784, 987.8, 1318.5, 1568], soft: [1318.5, 1760] };
       const notes = sets[kind] || sets.open;
       const now = actx.currentTime;
@@ -92,6 +110,7 @@
   /* ================= okienka ================= */
   const grid = $('#grid');
   const cells = new Map();
+  let builtAt = 0;
 
   function themesFor(n) {
     const out = [];
@@ -105,7 +124,7 @@
   }
 
   function build() {
-    grid.innerHTML = '';
+    grid.querySelectorAll('.cell').forEach((c) => c.remove());
     const themes = themesFor(ORDER.length);
     ORDER.forEach((day, i) => {
       const el = document.createElement('button');
@@ -120,10 +139,10 @@
           <div class="face back"></div>
         </div>`;
       el.addEventListener('click', () => onCell(day, el));
-      el.addEventListener('animationend', (e) => { if (e.animationName === 'rise') el.style.animation = 'none'; });
       grid.appendChild(el);
       cells.set(day, el);
     });
+    builtAt = performance.now();
   }
 
   function fillInside(day) {
@@ -133,7 +152,9 @@
     el.querySelector('.inside').innerHTML = `<span class="in-icon">${icon(c.icon)}</span><span class="in-title">${escapeHtml(c.title)}</span>`;
   }
 
+  let lastDay = dayStart(today()).getTime();
   function refresh() {
+    lastDay = dayStart(today()).getTime();
     const t = today();
     cells.forEach((el, day) => {
       const can = canOpen(day);
@@ -148,7 +169,8 @@
       if (isToday && !tag) { tag = document.createElement('span'); tag.className = 'today-tag'; tag.textContent = 'Dnes'; el.appendChild(tag); }
       if (!isToday && tag) tag.remove();
       if (isOpen) fillInside(day);
-      el.setAttribute('aria-label', `Okienko ${day}. ${MONTH_GEN}${!can ? ', zatiaľ zamknuté' : isOpen ? `, otvorené: ${DATA ? DATA.days[day].title : ''}` : ', môžeš otvoriť'}`);
+      const title = DATA && DATA.days[day] ? DATA.days[day].title : '';
+      el.setAttribute('aria-label', `Okienko ${day}. ${MONTH_GEN}${!can ? ', zatiaľ zamknuté' : isOpen ? `, otvorené: ${title}` : ', môžeš otvoriť'}`);
     });
     paintCountdown();
     paintProgress();
@@ -177,7 +199,10 @@
     $('#progress').innerHTML = `Otvorené ${n} z 24<span class="bar"><i style="width:${(n / 24) * 100}%"></i></span>`;
   }
 
+  let openTimer = 0;
   function onCell(day, el) {
+    if (!DATA || openTimer) return;
+    if (dayStart(today()).getTime() !== lastDay) refresh(); // polnoc práve prešla
     if (!canOpen(day)) {
       el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake');
       setTimeout(() => el.classList.remove('shake'), 520);
@@ -193,14 +218,14 @@
     opened.add(day);
     store.set(KEY.opened, [...opened]);
     fillInside(day);
+    el.classList.remove('is-ready', 'is-locked');
     el.classList.add('is-open');
-    el.classList.remove('is-ready');
     shakeSnow(day, 0.3);
     chime(day === 24 ? 'finale' : 'open');
     const r = el.getBoundingClientRect();
     burst(r.left + r.width / 2, r.top + r.height / 2, day === 24 ? 120 : 60, day === 24);
     paintCountdown(); paintProgress();
-    setTimeout(() => showCoupon(day), reduceMotion ? 150 : 850);
+    openTimer = setTimeout(() => { openTimer = 0; showCoupon(day); }, reduceMotion ? 150 : 850);
   }
 
   /* ================= kupón ================= */
@@ -208,13 +233,17 @@
   const ticket = $('#ticket');
   let current = null;
   let lastFocus = null;
+  let closeTimer = 0;
+  let redeemAt = 0;
 
   function showCoupon(day) {
     const c = DATA.days[day];
+    if (!c) return;
+    clearTimeout(closeTimer);
+    if (modal.hidden || modal.classList.contains('closing')) lastFocus = document.activeElement;
     current = day;
-    lastFocus = document.activeElement;
     $('#tNo').textContent = `Kupón č. ${day}`;
-    $('#tDate').textContent = `${day}. december ${YEAR}`;
+    $('#tDate').textContent = `${day}. ${MONTH_GEN} ${YEAR}`;
     $('#tIcon').innerHTML = icon(c.icon);
     $('#tTitle').textContent = c.title;
     $('#tText').textContent = c.text;
@@ -226,9 +255,16 @@
     paintRedeem(false);
     modal.classList.remove('closing');
     modal.hidden = false;
+    modal.scrollTop = 0;
     document.body.classList.add('modal-open');
+    placeNotches();
+    if (c.photo) ph.querySelector('img').onload = placeNotches;
     setTimeout(() => modal.querySelector('.close').focus({ preventScroll: true }), 60);
   }
+  // výrezy po stranách kupónu presne na úrovni perforácie
+  function placeNotches() { const perf = ticket.querySelector('.perf'); ticket.style.setProperty('--cut', `${perf.offsetTop + 1}px`); }
+  window.addEventListener('resize', () => { if (!modal.hidden) placeNotches(); });
+
   function paintRedeem(animate) {
     const u = used[current];
     ticket.classList.toggle('used', !!u);
@@ -239,23 +275,24 @@
     b.classList.toggle('ghost', !!u);
   }
   $('#redeem').addEventListener('click', () => {
-    if (used[current]) { delete used[current]; } else {
-      used[current] = Date.now();
-      chime('soft');
-      const r = ticket.getBoundingClientRect();
-      burst(r.left + r.width * 0.72, r.top + r.height * 0.6, 36, current === 24);
-    }
+    if (Date.now() - redeemAt < 900) return; // dvojklik omylom nevráti uplatnenie
+    redeemAt = Date.now();
+    if (used[current]) { delete used[current]; } else { used[current] = Date.now(); chime('soft'); }
     store.set(KEY.used, used);
     paintRedeem(true);
+    if (used[current]) {
+      const r = $('#stamp').getBoundingClientRect();
+      burst(r.left + r.width / 2, r.top + r.height / 2, 36, current === 24);
+    }
     cells.get(current).classList.toggle('is-used', !!used[current]);
   });
   function closeCoupon() {
     if (modal.hidden || modal.classList.contains('closing')) return;
     modal.classList.add('closing');
-    setTimeout(() => {
+    closeTimer = setTimeout(() => {
       modal.hidden = true; modal.classList.remove('closing');
       document.body.classList.remove('modal-open');
-      if (lastFocus) lastFocus.focus({ preventScroll: true });
+      if (lastFocus && document.contains(lastFocus)) lastFocus.focus({ preventScroll: true });
     }, 280);
   }
   modal.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeCoupon(); });
@@ -298,24 +335,30 @@
         const dx = 2 * (1 - t) * (cx - x0) + 2 * t * (x1 - cx);
         const dy = 2 * (1 - t) * (cy - 6) + 2 * t * (6 - cy);
         const ang = (Math.atan2(dy, dx) * 180) / Math.PI * 0.3;
-        bulbs += `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${ang.toFixed(1)})"><rect class="bcap" x="-2.6" y="0" width="5.2" height="4.5" rx="1"/><ellipse class="bulb c${ci++ % 4}" style="animation-delay:${(-Math.random() * 5.5).toFixed(2)}s" cx="0" cy="10.5" rx="4.2" ry="6.6"/><ellipse cx="-1.4" cy="8.4" rx="1.1" ry="2.1" fill="rgba(255,255,255,.5)"/></g>`;
+        const c = ci++ % 4;
+        const delay = `animation-delay:${(-Math.random() * 6.5).toFixed(2)}s`;
+        bulbs += `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${ang.toFixed(1)})"><circle class="halo" fill="url(#hg${c})" style="${delay}" cx="0" cy="10.5" r="15"/><rect class="bcap" x="-2.4" y="0" width="4.8" height="4.2" rx="1"/><ellipse class="bulb c${c}" style="${delay}" cx="0" cy="10.5" rx="3.9" ry="6.2"/><ellipse cx="-1.3" cy="8.4" rx="1" ry="2" fill="rgba(255,255,255,.6)"/></g>`;
       }
       holly += hollyAt(x0);
     }
     holly += hollyAt(w);
+    const defs = '<defs>' + ['#ffd98a', '#ffc066', '#fff0c9', '#ffb38a'].map((c, i) => `<radialGradient id="hg${i}"><stop offset="0" stop-color="${c}" stop-opacity=".85"/><stop offset=".35" stop-color="${c}" stop-opacity=".28"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient>`).join('') + '</defs>';
     g.setAttribute('viewBox', `0 0 ${w} 120`);
-    g.innerHTML = wires + bulbs + holly;
+    g.innerHTML = defs + wires + bulbs + holly;
   }
   function hollyAt(x) {
     return `<g transform="translate(${x.toFixed(1)} 8)"><path d="M0 0 C -9 -2, -18 3, -21 10 C -15 9, -12 13, -7 10 C -5 7, -3 5, 0 0Z" fill="#1d5e3a"/><path d="M0 0 C 9 -2, 18 3, 21 10 C 15 9, 12 13, 7 10 C 5 7, 3 5, 0 0Z" fill="#164d31"/><circle cx="-2.6" cy="3.6" r="3.4" fill="#b81d30"/><circle cx="3.4" cy="4.4" r="3.4" fill="#a3192a"/><circle cx="0" cy="-.6" r="3.1" fill="#c92a3c"/><circle cx="-.9" cy="-1.6" r=".9" fill="rgba(255,255,255,.55)"/></g>`;
   }
 
-  /* ================= sneh, hviezdy, kopčeky snehu, lopata ================= */
-  const sky = $('#sky'), fx = $('#fx');
-  const sctx = sky.getContext('2d'), fctx = fx.getContext('2d');
+  /* ================= plátna ================= */
+  // #sky = hviezdy + vzdialené vločky (za obsahom), #fx = bližšie vločky (pred obsahom),
+  // #piles = sneh na darčekoch (scrolluje so stránkou), #pfx = trblietky nad všetkým
+  const sky = $('#sky'), fx = $('#fx'), pfx = $('#pfx'), pc = $('#piles');
+  const sctx = sky.getContext('2d'), fctx = fx.getContext('2d'), pctx = pfx.getContext('2d'), gctx = pc.getContext('2d');
   let W = 0, H = 0, DPR = 1;
   let flakes = [], crystals = [], stars = [], shooting = null, nextShoot = 6000;
-  const parts = [];
+  const parts = [];   // sneh na #fx
+  const sparks = [];  // trblietky na #pfx
 
   function sprite(r) {
     const c = document.createElement('canvas');
@@ -356,26 +399,39 @@
   }
   const crystalSprites = [crystalSprite(8), crystalSprite(11)];
 
+  let oldW = 0, oldH = 0;
   function resize() {
     DPR = Math.min(window.devicePixelRatio || 1, 2);
-    W = window.innerWidth; H = window.innerHeight;
-    [sky, fx].forEach((c) => { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); });
-    sctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-    fctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    W = document.documentElement.clientWidth; H = window.innerHeight;
+    [sky, fx, pfx].forEach((c) => { c.width = Math.round(W * DPR); c.height = Math.round(H * DPR); });
+    [sctx, fctx, pctx].forEach((c) => c.setTransform(DPR, 0, 0, DPR, 0, 0));
+    const widthChanged = Math.abs(W - oldW) > 1;
     const area = W * H;
     const n = Math.round(Math.min(190, area / (reduceMotion ? 30000 : 7500)));
-    flakes = Array.from({ length: n }, () => newFlake(true));
-    crystals = Array.from({ length: reduceMotion ? 1 : Math.round(Math.min(7, 2 + area / 250000)) }, () => newCrystal(true));
-    stars = Array.from({ length: Math.round(Math.min(200, area / 7500)) }, () => ({
-      x: Math.random() * W, y: Math.random() * H * 0.6, r: Math.random() * 1.1 + 0.25,
-      p: Math.random() * Math.PI * 2, s: 0.4 + Math.random() * 1.2, b: 0.3 + Math.random() * 0.6,
-    }));
-    garland();
+    if (widthChanged || !flakes.length) {
+      flakes = Array.from({ length: n }, () => newFlake(true));
+      crystals = Array.from({ length: reduceMotion ? 1 : Math.round(Math.min(7, 2 + area / 250000)) }, () => newCrystal(true));
+      stars = Array.from({ length: Math.round(Math.min(200, area / 7500)) }, () => ({
+        ux: Math.random(), uy: Math.random() * 0.6, r: Math.random() * 1.1 + 0.25,
+        p: Math.random() * Math.PI * 2, s: 0.4 + Math.random() * 1.2, b: 0.3 + Math.random() * 0.6,
+      }));
+      garland();
+    } else if (oldH) {
+      // iOS: mení sa len výška (lišta Safari) — nič nepreskakuje, len sa prepočíta
+      const k = H / oldH;
+      flakes.forEach((f) => { f.y *= k; f.py = f.y; });
+      crystals.forEach((c) => { c.y *= k; });
+      while (flakes.length < n) flakes.push(newFlake(true));
+      flakes.length = n;
+    }
+    oldW = W; oldH = H;
+    layoutPiles();
   }
   function newFlake(anywhere) {
     const z = Math.random() ** 1.4; // viac drobných, menej veľkých
+    const y = anywhere ? Math.random() * H : -6 - Math.random() * 40;
     return {
-      x: Math.random() * W, y: anywhere ? Math.random() * H : -6 - Math.random() * 40, py: 0,
+      x: Math.random() * W, y, py: y,
       z, r: 0.6 + z * 2.1, vy: 0.16 + z * 0.5 + Math.random() * 0.06, sway: Math.random() * Math.PI * 2,
       sw: 0.006 + Math.random() * 0.01, amp: 0.15 + z * 0.45, a: 0.3 + z * 0.6, front: z > 0.42,
     };
@@ -389,45 +445,74 @@
   }
 
   /* ---------- kopčeky snehu na darčekoch ---------- */
-  const COL = 2;      // šírka stĺpca v px
-  const OVER = 4;     // presah snehu cez hranu darčeka
-  const piles = new Map(); // day -> { w, n, h: Float32Array, max, glints }
+  const COL = 2;       // šírka stĺpca v px
+  const OVER = 4;      // presah snehu cez hranu darčeka
+  const PAD_TOP = 76;  // miesto nad prvým radom (rúčka lopaty)
+  const PAD_SIDE = 14;
+  const piles = new Map(); // day -> pile
+  const boxes = new Map(); // day -> { x, y, w, idx, col } v súradniciach plátna #piles
+  let gridCols = 6;
+
+  function layoutPiles() {
+    const gw = grid.clientWidth, gh = grid.clientHeight;
+    if (!gw) return;
+    const cw = gw + PAD_SIDE * 2, ch = gh + PAD_TOP;
+    pc.style.width = `${cw}px`; pc.style.height = `${ch}px`;
+    pc.width = Math.round(cw * DPR); pc.height = Math.round(ch * DPR);
+    gctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    gridCols = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+    let i = 0;
+    cells.forEach((el, day) => {
+      boxes.set(day, { x: el.offsetLeft + PAD_SIDE, y: el.offsetTop + PAD_TOP, w: el.offsetWidth, idx: i, col: i % gridCols });
+      pileFor(day, el.offsetWidth);
+      i++;
+    });
+    piles.forEach((p) => { p.grad = null; });
+  }
+  if (window.ResizeObserver) new ResizeObserver(() => layoutPiles()).observe(grid);
 
   function pileFor(day, w) {
     let p = piles.get(day);
     const n = Math.max(8, Math.round((w + OVER * 2) / COL));
     const max = Math.max(9, Math.min(20, w * 0.13));
     if (!p || p.n !== n) {
-      const h = new Float32Array(n);
+      const h = new Float32Array(n), t = new Float32Array(n);
       const seed = day * 1.7;
+      const start = 0.3 + ((day * 37) % 10) / 26; // niektoré darčeky majú snehu viac už na začiatku
       for (let i = 0; i < n; i++) {
         const u = i / (n - 1);
-        h[i] = max * (0.46 + 0.1 * Math.sin(u * 7 + seed) + 0.06 * Math.sin(u * 17 + seed * 2) + 0.03 * Math.sin(u * 41 + seed * 3));
+        t[i] = max * (0.8 + 0.12 * Math.sin(u * 5 + seed) + 0.06 * Math.sin(u * 13 + seed * 2));
+        h[i] = max * (start + 0.12 * Math.sin(u * 5 + seed) + 0.05 * Math.sin(u * 13 + seed * 2) + 0.03 * Math.sin(u * 37 + seed * 3));
       }
-      if (p) { for (let i = 0; i < n; i++) h[i] = Math.max(h[i], p.h[Math.min(p.n - 1, Math.round((i / (n - 1)) * (p.n - 1)))]); }
-      p = { w, n, h, max, shovel: p ? p.shovel : false, glints: Array.from({ length: 3 }, () => ({ u: 0.1 + Math.random() * 0.8, ph: Math.random() * 6, sp: 0.03 + Math.random() * 0.03 })) };
+      if (p) for (let i = 0; i < n; i++) h[i] = Math.max(h[i] * 0.5, p.h[Math.min(p.n - 1, Math.round((i / (n - 1)) * (p.n - 1)))]);
+      p = { n, h, t, max, shovel: p ? p.shovel : false, grad: null, glints: Array.from({ length: 3 }, () => ({ u: 0.15 + Math.random() * 0.7, ph: Math.random() * 6, sp: 0.03 + Math.random() * 0.03 })) };
       piles.set(day, p);
     }
-    p.w = w; p.max = max;
+    p.max = max;
     return p;
   }
-  // tvar okrajov: sneh sa na koncoch zaobľuje
-  const edge = (u) => { const e = Math.min(u, 1 - u) / 0.09; return e >= 1 ? 1 : Math.sin((e * Math.PI) / 2) ** 0.8; };
-  function surfaceAt(p, rectLeft, x) {
-    const i = Math.round((x - rectLeft + OVER) / COL);
+  // tvar okrajov: sneh sa ku krajom mäkko zaobľuje
+  const edgeAt = (i, n) => { const u = i / (n - 1); const e = Math.min(u, 1 - u) / 0.2; return e >= 1 ? 1 : Math.sin((e * Math.PI) / 2) ** 1.2; };
+  function surfaceAt(p, bx, x) {
+    const i = Math.round((x - bx + OVER) / COL);
     if (i < 0 || i >= p.n) return 0;
-    return p.h[i] * edge(i / (p.n - 1));
+    return p.h[i] * edgeAt(i, p.n);
   }
-  function deposit(p, rectLeft, x, amount) {
-    const i0 = Math.round((x - rectLeft + OVER) / COL);
+  function deposit(p, bx, x, amount) {
+    const i0 = Math.round((x - bx + OVER) / COL);
     for (let k = -3; k <= 3; k++) {
       const i = i0 + k;
       if (i < 0 || i >= p.n) continue;
-      p.h[i] += amount * Math.exp(-(k * k) / 3.2);
+      const room = Math.max(0.15, 1 - p.h[i] / (p.t[i] * 1.3));
+      p.h[i] += amount * room * Math.exp(-(k * k) / 3.2);
     }
   }
-  function relax(p, dt) {
-    const h = p.h, lim = 0.9;
+  function growAndRelax(p, dt) {
+    const h = p.h, t = p.t, lim = 0.9;
+    if (!p.shovel && !reduceMotion) {
+      const g = p.max * 0.00012 * dt; // jemný prašan — kopček pomaly rastie k svojmu tvaru
+      for (let i = 0; i < p.n; i++) h[i] += g * (0.5 + Math.random()) * Math.max(0, 1 - h[i] / t[i]);
+    }
     const rate = Math.min(0.45, 0.25 * dt);
     for (let pass = 0; pass < 2; pass++) {
       for (let i = 0; i < p.n - 1; i++) {
@@ -436,175 +521,173 @@
         else if (d < -lim) { const m = (-d - lim) * rate; h[i + 1] -= m; h[i] += m; }
       }
     }
-    if (!p.shovel) for (let i = 0; i < p.n; i++) if (h[i] > p.max * 1.25) h[i] = p.max * 1.25;
+    if (!p.shovel) for (let i = 0; i < p.n; i++) if (h[i] > t[i] * 1.15) h[i] -= (h[i] - t[i] * 1.15) * Math.min(1, 0.08 * dt);
   }
-  function drawPile(ctx, p, r, timeNow) {
-    const left = r.left - OVER, top = r.top + 0.5;
+  function pilePath(p, b) {
+    const left = b.x - OVER, top = b.y + 0.5;
     const span = (p.n - 1) * COL;
-    const pts = [];
-    for (let i = 0; i < p.n; i++) pts.push([left + i * COL, top - p.h[i] * edge(i / (p.n - 1))]);
     const lip = Math.min(4, p.max * 0.28);
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(left + 1, top + lip * 0.6);
-    ctx.lineTo(pts[0][0], pts[0][1]);
-    for (let i = 1; i < pts.length - 1; i++) {
-      const mx = (pts[i][0] + pts[i + 1][0]) / 2, my = (pts[i][1] + pts[i + 1][1]) / 2;
-      ctx.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
+    const path = new Path2D();
+    path.moveTo(left + 1, top + lip * 0.6);
+    let px = left, py = top - p.h[0] * edgeAt(0, p.n);
+    path.lineTo(px, py);
+    for (let i = 1; i < p.n; i++) {
+      const x = left + i * COL, y = top - p.h[i] * edgeAt(i, p.n);
+      path.quadraticCurveTo(px, py, (px + x) / 2, (py + y) / 2);
+      px = x; py = y;
     }
-    const lastP = pts[pts.length - 1];
-    ctx.lineTo(lastP[0], lastP[1]);
-    ctx.lineTo(lastP[0] - 1, top + lip * 0.6);
-    // predná hrana — sneh mierne preväzuje cez okraj
-    ctx.quadraticCurveTo(left + span * 0.75, top + lip * 1.25, left + span * 0.5, top + lip);
-    ctx.quadraticCurveTo(left + span * 0.25, top + lip * 0.8, left + 1, top + lip * 0.6);
-    ctx.closePath();
-    const g = ctx.createLinearGradient(0, top - p.max, 0, top + lip);
-    g.addColorStop(0, '#ffffff');
-    g.addColorStop(0.7, '#f4f8ff');
-    g.addColorStop(1, '#d6e2f5');
-    ctx.fillStyle = g;
-    ctx.shadowColor = 'rgba(10, 25, 60, .38)';
-    ctx.shadowBlur = 5; ctx.shadowOffsetY = 2;
-    ctx.fill();
-    ctx.shadowColor = 'transparent';
-    // jemný lesk na hrebeni
-    ctx.strokeStyle = 'rgba(255,255,255,.9)';
-    ctx.lineWidth = 0.8;
-    ctx.beginPath();
-    for (let i = 2; i < pts.length - 2; i++) { if (i === 2) ctx.moveTo(pts[i][0], pts[i][1] + 0.6); else ctx.lineTo(pts[i][0], pts[i][1] + 0.6); }
-    ctx.stroke();
-    // iskričky v snehu
-    if (!reduceMotion) {
+    path.lineTo(px, py);
+    path.lineTo(px - 1, top + lip * 0.6);
+    path.quadraticCurveTo(left + span * 0.75, top + lip * 1.25, left + span * 0.5, top + lip);
+    path.quadraticCurveTo(left + span * 0.25, top + lip * 0.8, left + 1, top + lip * 0.6);
+    path.closePath();
+    return { path, top, lip, left };
+  }
+  function drawPile(ctx, p, b, timeNow, alpha) {
+    const { path, top, lip, left } = pilePath(p, b);
+    ctx.globalAlpha = alpha;
+    // mäkký tieň bez shadowBlur (rýchle aj na iPhone)
+    ctx.save(); ctx.translate(0, 2.4); ctx.fillStyle = 'rgba(8, 20, 50, .2)'; ctx.fill(path); ctx.translate(0, -1.2); ctx.fillStyle = 'rgba(8, 20, 50, .14)'; ctx.fill(path); ctx.restore();
+    if (!p.grad || p.gradTop !== top) {
+      const g = ctx.createLinearGradient(0, top - p.max, 0, top + lip);
+      g.addColorStop(0, '#ffffff'); g.addColorStop(0.55, '#eef3fc'); g.addColorStop(1, '#c9d6ec');
+      p.grad = g; p.gradTop = top;
+    }
+    ctx.fillStyle = p.grad;
+    ctx.fill(path);
+    if (!reduceMotion && alpha > 0.9) {
       ctx.fillStyle = '#fff';
       for (const gl of p.glints) {
         const a = Math.max(0, Math.sin(gl.ph + timeNow * gl.sp)) ** 6;
         if (a < 0.05) continue;
         const i = Math.round(gl.u * (p.n - 1));
-        const x = pts[i][0], y = pts[i][1] + 2.2;
+        const x = left + i * COL, y = top - p.h[i] * edgeAt(i, p.n) + 2.4;
         ctx.globalAlpha = a;
         ctx.beginPath(); ctx.arc(x, y, 0.9, 0, Math.PI * 2); ctx.fill();
         ctx.fillRect(x - 3.5 * a, y - 0.25, 7 * a, 0.5);
         ctx.fillRect(x - 0.25, y - 3.5 * a, 0.5, 7 * a);
       }
     }
-    ctx.restore();
+    ctx.globalAlpha = 1;
   }
+  let gridRect = { left: 0, top: 0 };
+  const toView = (x, y) => [x + gridRect.left - PAD_SIDE, y + gridRect.top - PAD_TOP];
+
   function shakeSnow(day, frac) {
-    const el = cells.get(day), p = piles.get(day);
-    if (!el || !p) return;
-    const r = el.getBoundingClientRect();
+    const b = boxes.get(day), p = piles.get(day);
+    if (!b || !p) return;
+    gridRect = grid.getBoundingClientRect();
     for (let i = 0; i < p.n; i++) {
       const take = p.h[i] * frac;
       p.h[i] -= take;
       if (i % 2 === 0 && Math.random() < 0.55 && take > 0.6) {
-        snowBits(r.left - OVER + i * COL, r.top - p.h[i], 1, (Math.random() - 0.5) * 1.4, -0.6 - Math.random() * 1.2);
+        const [vx, vy] = toView(b.x - OVER + i * COL, b.y - p.h[i]);
+        snowBits(vx, vy, 1, (Math.random() - 0.5) * 1.4, -0.6 - Math.random() * 1.2);
       }
     }
   }
   function snowBits(x, y, n, vx, vy) {
     for (let k = 0; k < n; k++) {
-      parts.push({ kind: 'snow', x, y, vx: vx + (Math.random() - 0.5) * 0.8, vy: vy + (Math.random() - 0.5) * 0.6, g: 0.09, life: 0, max: 80 + Math.random() * 40, s: 0.9 + Math.random() * 1.6 });
+      parts.push({ x, y, vx: vx + (Math.random() - 0.5) * 0.8, vy: vy + (Math.random() - 0.5) * 0.6, g: 0.09, life: 0, max: 80 + Math.random() * 40, s: 0.9 + Math.random() * 1.6 });
     }
   }
 
   /* ---------- čarovná lopata (sem-tam odhrnie sneh) ---------- */
-  let shovel = null;
-  let nextShovel = 14000 + Math.random() * 8000;
+  let shovel = null, lastShovelDay = 0;
+  let nextShovel = 12000 + Math.random() * 8000;
   function pickShovelTarget() {
-    let best = null, bestFill = 0.72;
-    cells.forEach((el, day) => {
-      const p = piles.get(day); if (!p || p.shovel) return;
-      const r = el.getBoundingClientRect();
-      if (r.top < 70 || r.bottom > H - 20 || r.left < 50 || r.right > W - 50) return;
+    const cand = [];
+    let total = 0;
+    piles.forEach((p, day) => {
+      const b = boxes.get(day); if (!b || p.shovel || day === lastShovelDay) return;
+      const [, vy] = toView(b.x, b.y);
+      if (vy < 90 || vy + b.w * 1.25 > H - 30) return; // musí byť celý na obrazovke
       let s = 0; for (let i = 0; i < p.n; i++) s += p.h[i];
       const fill = s / p.n / p.max;
-      if (fill > bestFill) { bestFill = fill; best = day; }
+      if (fill > 0.58) { cand.push([day, fill]); total += fill; }
     });
-    return best;
+    if (!cand.length) return null;
+    let r = Math.random() * total;
+    for (const [day, f] of cand) { r -= f; if (r <= 0) return day; }
+    return cand[cand.length - 1][0];
   }
   function startShovel(day) {
-    const p = piles.get(day);
-    if (!p || shovel) return;
+    const p = piles.get(day), b = boxes.get(day);
+    if (!p || !b || shovel) return;
     p.shovel = true;
-    shovel = { day, t: 0, dur: 200, dir: Math.random() < 0.5 ? 1 : -1, sparkT: 0, flung: false };
+    lastShovelDay = day;
+    // rúčka trčí dozadu, takže pri krajných stĺpcoch ide lopata smerom von
+    const dir = b.col === 0 ? -1 : b.col === gridCols - 1 ? 1 : (Math.random() < 0.5 ? 1 : -1);
+    shovel = { day, t: 0, dur: 210, dir, sparkT: 0, flung: false };
   }
-  function updateShovel(dt, timeNow) {
+  function updateShovel(ctx, dt, timeNow) {
     if (!shovel) return;
-    const el = cells.get(shovel.day), p = piles.get(shovel.day);
-    if (!el || !p) { shovel = null; return; }
-    const r = el.getBoundingClientRect();
+    const p = piles.get(shovel.day), b = boxes.get(shovel.day);
+    if (!p || !b) { shovel = null; return; }
     shovel.t += dt;
     const k = Math.min(1, shovel.t / shovel.dur);
     const dir = shovel.dir;
     const span = p.n * COL;
-    const startX = r.left - OVER + (dir > 0 ? -10 : span + 10);
-    // vstup 0–.18, tlačenie .18–.8, odhodenie .8–1
+    const sc = Math.min(1.3, Math.max(1, W / 900));
+    const startX = b.x - OVER + (dir > 0 ? -8 : span + 8);
     const push = Math.min(1, Math.max(0, (k - 0.18) / 0.62));
     const ease = push < 0.5 ? 2 * push * push : 1 - (-2 * push + 2) ** 2 / 2;
-    const x = startX + dir * (span + 14) * ease;
+    const x = startX + dir * (span + 10) * ease;
     const base = p.max * 0.22;
     if (k > 0.18 && k < 0.82) {
-      const bi = Math.round((x - (r.left - OVER)) / COL);
+      const bi = Math.round((x - (b.x - OVER)) / COL);
       let moved = 0;
       for (let i = 0; i < p.n; i++) {
         const behind = dir > 0 ? i < bi : i > bi;
         if (behind && p.h[i] > base) { moved += p.h[i] - base; p.h[i] = base; }
       }
-      // pred lopatou sa hrnie mäkký kopček
-      const wts = [0.24, 0.22, 0.18, 0.14, 0.1, 0.07, 0.05];
-      wts.forEach((wt, m) => {
-        const j = bi + dir * (1 + m);
-        if (j >= 0 && j < p.n) p.h[j] += moved * wt;
-      });
-      const cap = p.max * 1.6;
-      for (let m = 0; m < 9; m++) {
+      // pred lopatou sa valí mäkký kopček
+      const wts = [0.16, 0.15, 0.14, 0.12, 0.1, 0.09, 0.07, 0.06, 0.05, 0.03, 0.02, 0.01];
+      wts.forEach((wt, m) => { const j = bi + dir * (1 + m); if (j >= 0 && j < p.n) p.h[j] += moved * wt; });
+      const cap = base + Math.min(p.max * 0.9, 11 * sc + 2);
+      for (let m = 0; m < 14; m++) {
         const j = bi + dir * (1 + m);
         if (j < 0 || j >= p.n || p.h[j] <= cap) continue;
         const spill = p.h[j] - cap; p.h[j] = cap;
-        if (Math.random() < spill * 0.5) snowBits(r.left - OVER + j * COL, r.top - cap, 1, dir * 0.8, -0.8);
+        if (Math.random() < spill * 0.8) { const [vx, vy] = toView(b.x - OVER + j * COL, b.y - cap); snowBits(vx, vy, 1, dir * 0.9, -1.2); }
       }
     }
     if (k >= 0.8 && !shovel.flung) {
       shovel.flung = true;
       let load = 0;
       for (let i = 0; i < p.n; i++) { if (p.h[i] > base) { load += p.h[i] - base; p.h[i] = base; } }
-      const ex = dir > 0 ? r.right + OVER : r.left - OVER;
+      const [ex, ey] = toView(dir > 0 ? b.x + b.w + OVER : b.x - OVER, b.y - base);
       const bits = Math.min(60, Math.round(load * 0.9));
-      for (let b = 0; b < bits; b++) snowBits(ex, r.top - base - Math.random() * 6, 1, dir * (1.2 + Math.random() * 2.2), -2.2 - Math.random() * 1.8);
+      for (let n = 0; n < bits; n++) snowBits(ex, ey - Math.random() * 6, 1, dir * (1.2 + Math.random() * 2.2), -2.2 - Math.random() * 1.8);
       chime('soft');
     }
-    // čarovné iskričky za lopatou
     shovel.sparkT += dt;
     if (shovel.sparkT > 3 && k < 0.95) {
       shovel.sparkT = 0;
-      parts.push({ kind: 'spark', x: x - dir * 14, y: r.top - base - 16 - Math.random() * 16, vx: -dir * 0.3, vy: -0.25, g: -0.002, life: 0, max: 50, s: 1.2 + Math.random() * 1.4, c: Math.random() < 0.5 ? '#ffe7a3' : '#ffffff' });
+      const [sx, sy] = toView(x - dir * 14 * sc, b.y - base - 16 * sc - Math.random() * 16);
+      sparks.push({ kind: 'spark', x: sx, y: sy, vx: -dir * 0.3, vy: -0.25, g: -0.002, life: 0, max: 50, s: 1.2 + Math.random() * 1.4, c: Math.random() < 0.5 ? '#ffe7a3' : '#ffffff' });
     }
     const alpha = Math.min(1, k / 0.12, (1 - k) / 0.12);
     const tilt = (k > 0.8 ? -((k - 0.8) / 0.2) * 0.9 : 0) + Math.sin(timeNow * 0.25) * 0.04;
-    drawShovel(fctx, x, r.top - base * 0.8, dir, tilt, alpha);
+    drawShovel(ctx, x, b.y - base * 0.8, dir, tilt, alpha, sc);
     if (k >= 1) { p.shovel = false; shovel = null; }
   }
-  function drawShovel(ctx, x, y, dir, tilt, alpha) {
+  function drawShovel(ctx, x, y, dir, tilt, alpha, sc) {
     ctx.save();
     ctx.globalAlpha = Math.max(0, alpha);
     ctx.translate(x, y);
-    const sc = Math.min(1.35, Math.max(1, W / 900));
     ctx.scale(dir * sc, sc);
     ctx.rotate(tilt);
     const glow = ctx.createRadialGradient(-14, -12, 0, -14, -12, 30);
     glow.addColorStop(0, 'rgba(255, 220, 140, .25)'); glow.addColorStop(1, 'rgba(255, 220, 140, 0)');
     ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(-14, -12, 30, 0, Math.PI * 2); ctx.fill();
-    // rúčka
     ctx.lineCap = 'round';
     ctx.strokeStyle = '#b07a4a'; ctx.lineWidth = 2.6;
     ctx.beginPath(); ctx.moveTo(-15, -6); ctx.lineTo(-36, -34); ctx.stroke();
     ctx.strokeStyle = 'rgba(255, 220, 170, .5)'; ctx.lineWidth = 0.8;
     ctx.beginPath(); ctx.moveTo(-16, -8); ctx.lineTo(-35, -33); ctx.stroke();
-    // držadlo v tvare D
     ctx.strokeStyle = '#e9d9bd'; ctx.lineWidth = 2.2;
     ctx.beginPath(); ctx.moveTo(-34, -36); ctx.quadraticCurveTo(-44, -44, -38, -48); ctx.quadraticCurveTo(-31, -46, -34, -36); ctx.stroke();
-    // lopata (bočný pohľad)
     ctx.fillStyle = '#b3202f';
     ctx.beginPath();
     ctx.moveTo(4, 0); ctx.lineTo(-15, 0);
@@ -622,7 +705,7 @@
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
       const sp = 1.5 + Math.random() * (gold ? 6 : 4.5);
-      parts.push({
+      sparks.push({
         kind: Math.random() < 0.55 ? 'spark' : 'dot', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 2.2, g: 0.07 + Math.random() * 0.04,
         life: 0, max: 70 + Math.random() * 60, s: 1.4 + Math.random() * 2.6, c: cols[(Math.random() * cols.length) | 0],
       });
@@ -635,19 +718,13 @@
   }
 
   /* ---------- hlavná slučka ---------- */
-  let last = performance.now(), wind = 0, time = 0;
-  const rects = [];
+  let last = performance.now(), wind = 0, time = 0, pfxDirty = false;
   function frame(now) {
-    const dt = Math.min(50, now - last) / 16.67; last = now; time += dt;
+    const dt = Math.max(0, Math.min(50, now - last)) / 16.67; last = now; time += dt;
     wind = Math.sin(time * 0.003) * 0.35 + Math.sin(time * 0.0011) * 0.25;
-
-    // pozície darčekov (posúvajú sa so stránkou)
-    rects.length = 0;
-    cells.forEach((el, day) => {
-      const r = el.getBoundingClientRect();
-      if (r.bottom < -30 || r.top > H + 30 || r.width < 4) return;
-      rects.push({ r, p: pileFor(day, r.width) });
-    });
+    const dampX = Math.pow(0.985, dt), dampY = Math.pow(0.99, dt);
+    gridRect = grid.getBoundingClientRect();
+    const speed = reduceMotion ? 0.5 : 1;
 
     /* pozadie */
     sctx.clearRect(0, 0, W, H);
@@ -655,7 +732,7 @@
     for (const s of stars) {
       const tw = reduceMotion ? 1 : 0.6 + 0.4 * Math.sin(s.p + time * 0.015 * s.s);
       sctx.globalAlpha = s.b * tw;
-      sctx.beginPath(); sctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); sctx.fill();
+      sctx.beginPath(); sctx.arc(s.ux * W, s.uy * H, s.r, 0, Math.PI * 2); sctx.fill();
     }
     if (!reduceMotion) {
       nextShoot -= dt * 16.67;
@@ -673,22 +750,31 @@
         if (sh.life > 50) shooting = null;
       }
     }
-
     fctx.clearRect(0, 0, W, H);
 
+    /* ktoré darčeky sú na obrazovke */
+    const ox = gridRect.left - PAD_SIDE, oy = gridRect.top - PAD_TOP;
+    const vis = [];
+    boxes.forEach((b, day) => {
+      const vy = b.y + oy;
+      if (vy < -40 || vy - b.w * 1.3 > H + 40) return;
+      vis.push(day);
+    });
+
     /* vločky */
-    const speed = reduceMotion ? 0.5 : 1;
     for (const f of flakes) {
       f.py = f.y;
       f.sway += f.sw * dt;
       f.y += f.vy * dt * speed;
       f.x += (Math.sin(f.sway) * f.amp + wind * (0.25 + f.z * 0.8)) * dt * 0.5;
-      if (f.front) {
-        for (const { r, p } of rects) {
-          if (f.x < r.left - OVER || f.x > r.right + OVER) continue;
-          const surf = r.top - surfaceAt(p, r.left, f.x);
-          if (f.py <= surf && f.y >= surf && !p.shovel) {
-            deposit(p, r.left, f.x, 1.6 + f.r * 1.1);
+      if (f.front && DATA) {
+        const lx = f.x - ox;
+        for (const day of vis) {
+          const b = boxes.get(day), p = piles.get(day);
+          if (lx < b.x - OVER || lx > b.x + b.w + OVER || p.shovel) continue;
+          const surf = b.y + oy - surfaceAt(p, b.x, lx);
+          if (f.py <= surf && f.y >= surf) {
+            deposit(p, b.x, lx, 0.8 + f.r * 0.6);
             Object.assign(f, newFlake(false));
             break;
           }
@@ -704,13 +790,6 @@
     sctx.globalAlpha = 1;
     fctx.globalAlpha = 1;
 
-    /* kopčeky snehu */
-    for (const { r, p } of rects) {
-      // jemný prašan, ktorý padá stále (aby kopček rástol plynulo)
-      if (!p.shovel && !reduceMotion) { const g = p.max * 0.0016 * dt; for (let i = 0; i < p.n; i++) p.h[i] += g * (0.4 + Math.random() * 1.2); }
-      relax(p, dt); drawPile(fctx, p, r, time);
-    }
-
     /* jemné kryštáliky */
     for (const c of crystals) {
       c.sway += 0.008 * dt; c.rot += c.vr * dt;
@@ -722,34 +801,53 @@
       fctx.drawImage(c.img, -c.img.width / 2, -c.img.height / 2); fctx.restore();
     }
 
+    /* kopčeky snehu (plátno v mriežke — hýbe sa spolu so stránkou) */
+    gctx.clearRect(0, 0, pc.width / DPR, pc.height / DPR);
+    for (const day of vis) {
+      const b = boxes.get(day), p = piles.get(day);
+      growAndRelax(p, dt);
+      const appear = reduceMotion ? 1 : Math.min(1, Math.max(0, (now - builtAt - b.idx * 30 - 250) / 700));
+      if (appear > 0) drawPile(gctx, p, b, time, appear);
+    }
+
     /* lopata */
     if (!reduceMotion && DATA) {
       nextShovel -= dt * 16.67;
       if (!shovel && nextShovel <= 0 && !document.body.classList.contains('modal-open')) {
         const d = pickShovelTarget();
         if (d) startShovel(d);
-        nextShovel = 22000 + Math.random() * 20000;
+        nextShovel = d ? 22000 + Math.random() * 20000 : 4000;
       }
     }
-    updateShovel(dt, time);
+    updateShovel(gctx, dt, time);
 
-    /* častice */
+    /* odletujúci sneh */
     for (let i = parts.length - 1; i >= 0; i--) {
       const p = parts[i];
-      p.life += dt; p.vy += p.g * dt; p.vx *= 0.985; p.vy *= 0.99;
+      p.life += dt; p.vy += p.g * dt; p.vx *= dampX; p.vy *= dampY;
       p.x += p.vx * dt; p.y += p.vy * dt;
       if (p.life > p.max || p.y > H + 20) { parts.splice(i, 1); continue; }
-      const fade = Math.min(1, (p.max - p.life) / 25);
-      fctx.globalAlpha = fade;
-      if (p.kind === 'snow') {
-        fctx.drawImage(flakeSprite, p.x - p.s * 1.4, p.y - p.s * 1.4, p.s * 2.8, p.s * 2.8);
-      } else if (p.kind === 'spark') {
-        fctx.fillStyle = p.c; drawSpark(fctx, p.x, p.y, p.s);
-      } else {
-        fctx.fillStyle = p.c; fctx.beginPath(); fctx.arc(p.x, p.y, p.s * 0.7, 0, Math.PI * 2); fctx.fill();
-      }
+      fctx.globalAlpha = Math.min(1, (p.max - p.life) / 25);
+      fctx.drawImage(flakeSprite, p.x - p.s * 1.4, p.y - p.s * 1.4, p.s * 2.8, p.s * 2.8);
     }
     fctx.globalAlpha = 1;
+
+    /* trblietky (nad kupónom aj zámkom) */
+    if (sparks.length || pfxDirty) {
+      pctx.clearRect(0, 0, W, H);
+      for (let i = sparks.length - 1; i >= 0; i--) {
+        const p = sparks[i];
+        p.life += dt; p.vy += p.g * dt; p.vx *= dampX; p.vy *= dampY;
+        p.x += p.vx * dt; p.y += p.vy * dt;
+        if (p.life > p.max || p.y > H + 20) { sparks.splice(i, 1); continue; }
+        pctx.globalAlpha = Math.min(1, (p.max - p.life) / 25);
+        pctx.fillStyle = p.c;
+        if (p.kind === 'spark') drawSpark(pctx, p.x, p.y, p.s);
+        else { pctx.beginPath(); pctx.arc(p.x, p.y, p.s * 0.7, 0, Math.PI * 2); pctx.fill(); }
+      }
+      pctx.globalAlpha = 1;
+      pfxDirty = sparks.length > 0;
+    }
     requestAnimationFrame(frame);
   }
 
@@ -767,22 +865,31 @@
   });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (DATA) return;
+    primeAudio();
     const btn = $('#unlockBtn');
     btn.disabled = true; err.textContent = '';
     const value = pass.value.trim();
     const data = value ? await decrypt(value) : null;
-    btn.disabled = false;
+    if (data === 'insecure' || data === 'error') {
+      btn.disabled = false;
+      err.textContent = data === 'insecure' ? 'Otvor stránku cez https:// adresu' : 'Niečo sa pokazilo, skús to znova';
+      return;
+    }
     if (!data) {
+      btn.disabled = false;
       err.textContent = ['Toto nie je to správne heslo', 'Skús to ešte raz', 'Hmm, nie celkom'][Math.floor(Math.random() * 3)];
       form.classList.remove('shake'); void form.offsetWidth; form.classList.add('shake');
       pass.select();
       return;
     }
+    pass.blur();
     if ($('#remember').checked) store.set(KEY.pass, value); else store.del(KEY.pass);
     unlock(data, true);
   });
 
   function unlock(data, celebrate) {
+    if (DATA) return;
     DATA = data;
     $('#subtitle').innerHTML = `pre ${escapeHtml(DATA.pre)} ${HEART}`;
     $('#signature').textContent = `S láskou, ${DATA.od}`;
@@ -807,21 +914,25 @@
   build();
   resize();
   requestAnimationFrame(frame);
-  let rt;
-  window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(resize, 150); });
+  window.addEventListener('resize', resize);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(layoutPiles);
 
   // polnoc: ak nechá stránku otvorenú, nové okienko sa odomkne samo
-  let lastDay = dayStart(today()).getTime();
-  setInterval(() => { const d = dayStart(today()).getTime(); if (d !== lastDay) { lastDay = d; if (DATA) refresh(); } }, 30000);
+  setInterval(() => { if (DATA && dayStart(today()).getTime() !== lastDay) refresh(); }, 30000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden && DATA) refresh(); });
 
   const saved = store.get(KEY.pass, null);
   if (saved) {
-    decrypt(saved).then((data) => { if (data) unlock(data, false); else { store.del(KEY.pass); pass.focus(); } });
+    lock.classList.add('checking');
+    decrypt(saved).then((data) => {
+      if (data && typeof data === 'object') { unlock(data, false); return; }
+      lock.classList.remove('checking');
+      if (data === null) store.del(KEY.pass);
+      pass.focus();
+    });
   } else {
     setTimeout(() => pass.focus(), 400);
   }
 
-  // pomôcka na testovanie (len cez konzolu)
-  window.__advent = { piles, shovel: (d) => startShovel(d || pickShovelTarget() || ORDER[0]) };
+  if (DEV) window.__advent = { piles, boxes, shovel: (d) => startShovel(d || pickShovelTarget() || ORDER[0]) };
 })();
