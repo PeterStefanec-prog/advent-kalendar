@@ -1,0 +1,1 @@
+window.ADVENT_ICONS = {};
