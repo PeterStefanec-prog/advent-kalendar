@@ -143,6 +143,7 @@
       grid.appendChild(el);
       cells.set(day, el);
       const cv = el.querySelector('.snow');
+      cv.style.cssText = 'position:absolute;left:-6px;bottom:calc(100% - 7px);pointer-events:none;z-index:6';
       snowCv.set(day, { cv, ctx: cv.getContext('2d'), w: 0, h: 0 });
     });
   }
@@ -355,7 +356,14 @@
   /* ================= plátna ================= */
   // #sky = hviezdy + vzdialené vločky (za obsahom), #fx = bližšie vločky (pred obsahom),
   // .snow = sneh priamo na každom darčeku, #shovel = lopata, #pfx = trblietky nad všetkým
-  const sky = $('#sky'), fx = $('#fx'), pfx = $('#pfx'), shovelCv = $('#shovel');
+  // ak by prehliadač mal v pamäti staršie HTML, chýbajúce plátna si vytvoríme sami
+  const ensureCanvas = (id, parent) => {
+    let c = document.getElementById(id);
+    if (!c) { c = document.createElement('canvas'); c.id = id; c.setAttribute('aria-hidden', 'true'); parent.appendChild(c); }
+    return c;
+  };
+  const sky = ensureCanvas('sky', document.body), fx = ensureCanvas('fx', document.body), pfx = ensureCanvas('pfx', document.body), shovelCv = ensureCanvas('shovel', grid);
+  shovelCv.style.position = 'absolute'; shovelCv.style.pointerEvents = 'none'; shovelCv.style.zIndex = '8';
   const sctx = sky.getContext('2d'), fctx = fx.getContext('2d'), pctx = pfx.getContext('2d'), hctx = shovelCv.getContext('2d');
   let W = 0, H = 0, DPR = 1;
   let flakes = [], crystals = [], stars = [], shooting = null, nextShoot = 6000;
