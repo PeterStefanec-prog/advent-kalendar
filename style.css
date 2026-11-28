@@ -61,7 +61,8 @@ button { font: inherit; color: inherit; }
 #sky { z-index: 1; }
 #fx { z-index: 40; }
 #pfx { z-index: 55; }
-#piles { position: absolute; left: -14px; top: -76px; pointer-events: none; z-index: 3; }
+#shovel { position: absolute; display: none; pointer-events: none; z-index: 8; }
+.snow { position: absolute; left: -6px; bottom: calc(100% - 7px); pointer-events: none; z-index: 6; }
 .landscape {
   position: fixed; left: 0; right: 0; bottom: 0; width: 100%;
   height: clamp(170px, 30vh, 340px); z-index: 2; pointer-events: none;
