@@ -280,6 +280,22 @@ button { font: inherit; color: inherit; }
 .sound.off { opacity: .6; }
 body.locked .sound { display: none; }
 
+/* ---------- náhľad (Peťíkovo heslo) ---------- */
+.preview-bar {
+  position: fixed; z-index: 42; left: max(16px, env(safe-area-inset-left)); bottom: max(16px, env(safe-area-inset-bottom));
+  display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 92px - env(safe-area-inset-left) - env(safe-area-inset-right)); padding: 6px 6px 6px 14px;
+  border-radius: 999px; border: 1px solid rgba(255,230,170,.3); color: #f3e7c9; font-size: .8rem; white-space: nowrap;
+  background: rgba(10, 19, 48, .72); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: 0 6px 18px rgba(0,0,0,.35);
+}
+.preview-bar[hidden] { display: none; }
+.preview-bar span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.preview-bar b { color: var(--gold-1); }
+.preview-bar button {
+  flex: none; min-height: 32px; padding: 0 12px; border-radius: 999px; border: 0; cursor: pointer;
+  font: inherit; font-weight: 700; color: #2a1d08; background: linear-gradient(180deg, var(--gold-1), var(--gold-2));
+}
+body.locked .preview-bar { display: none; }
+
 /* ---------- zámok ---------- */
 .lock {
   position: fixed; inset: 0; z-index: 50; display: grid; overflow-y: auto; overscroll-behavior: contain;
@@ -326,6 +342,7 @@ body.locked .sound { display: none; }
 .error { min-height: 1.3em; margin: 10px 0 4px; font-size: .9rem; font-weight: 600; color: #ff9aa6; }
 .remember { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0 0 16px; font-size: .84rem; color: rgba(240,244,255,.7); cursor: pointer; }
 .remember input { accent-color: var(--gold-2); width: 16px; height: 16px; }
+.remember[hidden] { display: none; }
 .btn-gold {
   position: relative; width: 100%; height: 50px; border: 0; border-radius: 14px; cursor: pointer; overflow: hidden;
   font: 700 1.02rem var(--sans); letter-spacing: .03em; color: #3b1a04;

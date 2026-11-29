@@ -11,3 +11,7 @@ Obsah okienok je zašifrovaný (AES-GCM, kľúč z hesla cez PBKDF2), takže ho 
 3. Commitni a pushni `data.js`.
 
 Fotka ku kupónu: ulož ju do `tools/fotky/` a do okienka pridaj `"photo": "fotky/nazov.jpg"`, voliteľne aj `"memory": "krátky popis zážitku"`. Fotka sa vloží do zašifrovaného obsahu, takže na GitHube nie je viditeľná.
+
+## Náhľad pre teba
+
+Otvor stránku s `#nahlad` na konci adresy a zadaj heslo na náhľad (v `tools/kupony.json` ako `"nahladHeslo"`). Všetky okienka sú odomknuté, nič sa neukladá a po obnovení stránky náhľad zmizne. Heslo na náhľad sa zmení tak, že ho prepíšeš v kupony.json a znova spustíš `node tools/encode.mjs "heslo"`.

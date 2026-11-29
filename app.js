@@ -5,7 +5,7 @@
   const YEAR = CFG.year;
   const ORDER = [7, 15, 1, 20, 11, 3, 18, 9, 24, 5, 13, 22, 2, 17, 10, 6, 21, 14, 4, 19, 12, 23, 8, 16];
   const MONTH_GEN = 'decembra';
-  const KEY = { pass: 'advent-pass', opened: `advent-opened-${YEAR}`, used: `advent-used-${YEAR}`, sound: 'advent-sound', test: 'advent-test-date' };
+  const KEY = { pass: 'advent-pass', opened: `advent-opened-${YEAR}`, used: `advent-used-${YEAR}`, sound: 'advent-sound', test: 'advent-test-date', preview: 'advent-preview' };
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const $ = (s) => document.querySelector(s);
 
@@ -16,6 +16,7 @@
   };
 
   let DATA = null;
+  let PREVIEW = false; // Peťíkov náhľad: všetko odomknuté, nič sa neukladá
   const opened = new Set(store.get(KEY.opened, []));
   const used = store.get(KEY.used, {});
   let soundOn = store.get(KEY.sound, true);
@@ -45,21 +46,32 @@
   const dayStart = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
   const daysUntil = (target) => Math.round((dayStart(target) - dayStart(today())) / 864e5);
   const dateOf = (day) => new Date(YEAR, 11, day);
-  const canOpen = (day) => daysUntil(dateOf(day)) <= 0;
+  const canOpen = (day) => PREVIEW || daysUntil(dateOf(day)) <= 0;
+  const persist = (k, v) => { if (!PREVIEW) store.set(k, v); };
   const plural = (n, one, few, many) => (n === 1 ? one : n >= 2 && n <= 4 ? few : many);
 
   /* ================= šifrovanie ================= */
   const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  // obsah je zamknutý náhodným kľúčom; každé heslo má vlastný „zámok“ s týmto kľúčom
   async function decrypt(password) {
     if (!window.crypto || !crypto.subtle) return 'insecure';
     try {
       const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
-      const key = await crypto.subtle.deriveKey(
-        { name: 'PBKDF2', salt: fromB64(CFG.salt), iterations: CFG.iter, hash: 'SHA-256' },
-        base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
-      const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(CFG.iv) }, key, fromB64(CFG.ct));
-      return JSON.parse(new TextDecoder().decode(plain));
-    } catch (e) { return e && e.name === 'OperationError' ? null : 'error'; }
+      for (const lk of CFG.locks || []) {
+        const kek = await crypto.subtle.deriveKey(
+          { name: 'PBKDF2', salt: fromB64(lk.salt), iterations: CFG.iter, hash: 'SHA-256' },
+          base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+        let body;
+        try { body = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(lk.iv) }, kek, fromB64(lk.k))); }
+        catch (e) { if (e && e.name === 'OperationError') continue; throw e; }
+        const key = await crypto.subtle.importKey('raw', body.slice(1), { name: 'AES-GCM' }, false, ['decrypt']);
+        const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(CFG.iv) }, key, fromB64(CFG.ct));
+        const data = JSON.parse(new TextDecoder().decode(plain));
+        data.preview = body[0] === 1;
+        return data;
+      }
+      return null;
+    } catch (e) { return 'error'; }
   }
 
   /* ================= zvuk (jemné zvončeky) ================= */
@@ -104,7 +116,7 @@
     soundBtn.classList.toggle('off', !soundOn);
     soundBtn.setAttribute('aria-label', soundOn ? 'Vypnúť zvuk' : 'Zapnúť zvuk');
   }
-  soundBtn.addEventListener('click', () => { soundOn = !soundOn; store.set(KEY.sound, soundOn); paintSound(); chime('soft'); });
+  soundBtn.addEventListener('click', () => { soundOn = !soundOn; persist(KEY.sound, soundOn); paintSound(); chime('soft'); });
   paintSound();
 
   /* ================= okienka ================= */
@@ -181,6 +193,7 @@
 
   function paintCountdown() {
     const box = $('#countdown');
+    if (PREVIEW) { box.innerHTML = `<span><b>Tvoj náhľad</b></span><small>Všetko je odomknuté a nič sa neuloží. Po obnovení stránky náhľad zmizne.</small>`; return; }
     const toFirst = daysUntil(dateOf(1));
     const toEve = daysUntil(dateOf(24));
     if (toFirst > 0) {
@@ -219,7 +232,7 @@
     }
     if (el.classList.contains('is-open')) { showCoupon(day); return; }
     opened.add(day);
-    store.set(KEY.opened, [...opened]);
+    persist(KEY.opened, [...opened]);
     fillInside(day);
     el.classList.remove('is-ready', 'is-locked');
     el.classList.add('is-open');
@@ -281,7 +294,7 @@
     if (Date.now() - redeemAt < 900) return; // dvojklik omylom nevráti uplatnenie
     redeemAt = Date.now();
     if (used[current]) { delete used[current]; } else { used[current] = Date.now(); chime('soft'); }
-    store.set(KEY.used, used);
+    persist(KEY.used, used);
     paintRedeem(true);
     if (used[current]) {
       const r = $('#stamp').getBoundingClientRect();
@@ -923,9 +936,21 @@
   const eye = $('#eye');
   eye.innerHTML = icon('eye');
   if (CFG.hint) { const h = $('#hint'); h.hidden = false; h.textContent = `Nápoveda: ${CFG.hint}`; }
+  // #nahlad = vstup pre Peťíka: zámok sa ukáže aj keď je uložené jej heslo,
+  // pole nie je „heslo“ pre prehliadač (Safari neponúkne prepísať jej uložené heslo) a nič sa nepamätá
+  const PREVIEW_ENTRY = location.hash === '#nahlad';
+  if (PREVIEW_ENTRY) {
+    try { history.replaceState(null, '', location.pathname + location.search); } catch { /* */ }
+    pass.type = 'text';
+    pass.setAttribute('autocomplete', 'off');
+    pass.style.webkitTextSecurity = 'disc';
+    const rem = $('#remember'); rem.checked = false; rem.closest('.remember').hidden = true;
+  }
+  const masked = () => (PREVIEW_ENTRY ? pass.style.webkitTextSecurity !== 'none' : pass.type === 'password');
   eye.addEventListener('click', () => {
-    const show = pass.type === 'password';
-    pass.type = show ? 'text' : 'password';
+    const show = masked();
+    if (PREVIEW_ENTRY) pass.style.webkitTextSecurity = show ? 'none' : 'disc';
+    else pass.type = show ? 'text' : 'password';
     eye.innerHTML = icon(show ? 'eyeOff' : 'eye');
     eye.setAttribute('aria-label', show ? 'Skryť heslo' : 'Zobraziť heslo');
     pass.focus();
@@ -951,13 +976,15 @@
       return;
     }
     pass.blur();
-    if ($('#remember').checked) store.set(KEY.pass, value); else store.del(KEY.pass);
+    // náhľad sa nikam neukladá: po obnovení stránky je tu zas jej kalendár
+    if (!data.preview) { if ($('#remember').checked) store.set(KEY.pass, value); else store.del(KEY.pass); }
     unlock(data, true);
   });
 
   function unlock(data, celebrate) {
     if (DATA) return;
     DATA = data;
+    if (data.preview) enterPreview();
     $('#subtitle').innerHTML = `pre ${escapeHtml(DATA.pre)} ${HEART}`;
     $('#signature').textContent = `S láskou, ${DATA.od}`;
     refresh();
@@ -974,6 +1001,17 @@
     setTimeout(() => { lock.hidden = true; }, celebrate ? 1700 : 950);
   }
 
+  function enterPreview() {
+    PREVIEW = true;
+    opened.clear();
+    Object.keys(used).forEach((k) => delete used[k]);
+    document.body.classList.add('preview');
+    const bar = $('#previewBar');
+    bar.hidden = false;
+    $('#previewExit').addEventListener('click', endPreview);
+  }
+  function endPreview() { location.replace(location.pathname + location.search); }
+
   function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
 
   /* ================= štart ================= */
@@ -987,9 +1025,18 @@
 
   // polnoc: ak nechá stránku otvorenú, nové okienko sa odomkne samo
   setInterval(() => { if (DATA && dayStart(today()).getTime() !== lastDay) refresh(); }, 30000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && DATA) refresh(); });
+  // náhľad sa sám ukončí, keď bola stránka chvíľu na pozadí (zamknutý telefón a pod.)
+  let hiddenAt = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (PREVIEW && hiddenAt && Date.now() - hiddenAt > 60e3) { endPreview(); return; }
+    if (DATA) refresh();
+  });
+  // #nahlad dopísané do už otvorenej karty: načítaj znova, aby sa ukázal zámok
+  window.addEventListener('hashchange', () => { if (location.hash === '#nahlad' && DATA && !PREVIEW) location.reload(); });
 
-  const saved = store.get(KEY.pass, null);
+  try { sessionStorage.removeItem(KEY.preview); } catch { /* staršia verzia si ho ukladala */ }
+  const saved = PREVIEW_ENTRY ? null : store.get(KEY.pass, null);
   if (saved) {
     lock.classList.add('checking');
     decrypt(saved).then((data) => {
