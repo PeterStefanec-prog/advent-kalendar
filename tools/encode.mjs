@@ -1,7 +1,8 @@
 // Zašifruje tools/kupony.json heslom a zapíše ../data.js
 // Použitie:  node tools/encode.mjs "tvoje-heslo"   (alebo ADVENT_PASS=... node tools/encode.mjs)
 // Druhé heslo na náhľad (všetky okienka hneď odomknuté) je v kupony.json ako "nahladHeslo"
-// alebo ako druhý argument. Obsah je zašifrovaný raz náhodným kľúčom a ten je zamknutý každým heslom zvlášť.
+// alebo ako druhý argument.
+// "zatvorit": {"2": "1"} v kupony.json jej raz znova zatvorí okienko 2 (pri ďalšej zmene zvýš číslo na "2"). Obsah je zašifrovaný raz náhodným kľúčom a ten je zamknutý každým heslom zvlášť.
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -58,7 +59,7 @@ for (const [day, c] of Object.entries(src.days)) {
 }
 if (total > 8e6) console.warn(`Fotky majú spolu ${(total / 1e6).toFixed(1)} MB, stránka sa bude na mobile načítavať pomaly.`);
 
-const payload = new TextEncoder().encode(JSON.stringify({ pre: src.pre, od: src.od, days: src.days }));
+const payload = new TextEncoder().encode(JSON.stringify({ pre: src.pre, od: src.od, days: src.days, reclose: src.zatvorit || {} }));
 const ct = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv }, key, payload));
 const locks = [await makeLock(password, 0)];
 if (previewPass) locks.push(await makeLock(previewPass, 1));

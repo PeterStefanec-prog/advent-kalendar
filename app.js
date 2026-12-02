@@ -5,7 +5,7 @@
   const YEAR = CFG.year;
   const ORDER = [7, 15, 1, 20, 11, 3, 18, 9, 24, 5, 13, 22, 2, 17, 10, 6, 21, 14, 4, 19, 12, 23, 8, 16];
   const MONTH_GEN = 'decembra';
-  const KEY = { pass: 'advent-pass', opened: `advent-opened-${YEAR}`, used: `advent-used-${YEAR}`, sound: 'advent-sound', test: 'advent-test-date', preview: 'advent-preview' };
+  const KEY = { pass: 'advent-pass', opened: `advent-opened-${YEAR}`, used: `advent-used-${YEAR}`, sound: 'advent-sound', test: 'advent-test-date', preview: 'advent-preview', reclosed: `advent-reclosed-${YEAR}` };
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const $ = (s) => document.querySelector(s);
 
@@ -984,7 +984,7 @@
   function unlock(data, celebrate) {
     if (DATA) return;
     DATA = data;
-    if (data.preview) enterPreview();
+    if (data.preview) enterPreview(); else applyReclose();
     $('#subtitle').innerHTML = `pre ${escapeHtml(DATA.pre)} ${HEART}`;
     $('#signature').textContent = `S láskou, ${DATA.od}`;
     refresh();
@@ -999,6 +999,20 @@
     }
     document.body.classList.remove('locked');
     setTimeout(() => { lock.hidden = true; }, celebrate ? 1700 : 950);
+  }
+
+  // okienko, ktorého obsah sa zmenil, sa jej raz znova zatvorí (aby si ho otvorila nanovo)
+  function applyReclose() {
+    const done = store.get(KEY.reclosed, {});
+    let changed = false;
+    for (const [d, rev] of Object.entries(DATA.reclose || {})) {
+      if (done[d] === rev) continue;
+      opened.delete(Number(d));
+      delete used[d];
+      done[d] = rev;
+      changed = true;
+    }
+    if (changed) { store.set(KEY.opened, [...opened]); store.set(KEY.used, used); store.set(KEY.reclosed, done); }
   }
 
   function enterPreview() {
@@ -1032,6 +1046,8 @@
     if (PREVIEW && hiddenAt && Date.now() - hiddenAt > 60e3) { endPreview(); return; }
     if (DATA) refresh();
   });
+  // iná karta práve znova zatvorila okienko: načítaj sa nanovo, aby táto karta neprepísala jej stav starým
+  window.addEventListener('storage', (e) => { if (e.key === KEY.reclosed && !PREVIEW) location.reload(); });
   // #nahlad dopísané do už otvorenej karty: načítaj znova, aby sa ukázal zámok
   window.addEventListener('hashchange', () => { if (location.hash === '#nahlad' && DATA && !PREVIEW) location.reload(); });
 
