@@ -263,9 +263,17 @@
     $('#tIcon').innerHTML = icon(c.icon);
     $('#tTitle').textContent = c.title;
     $('#tText').textContent = c.text;
-    const ph = $('#tPhoto');
-    if (c.photo) { ph.hidden = false; ph.querySelector('img').src = c.photo; ph.querySelector('figcaption').textContent = c.memory || ''; }
-    else { ph.hidden = true; ph.querySelector('img').removeAttribute('src'); }
+    const ph = $('#tPhoto'), img = ph.querySelector('img'), vid = ph.querySelector('video'), vload = ph.querySelector('.vload');
+    vid.pause();
+    ph.classList.toggle('is-video', !!c.video);
+    if (c.video) {
+      ph.hidden = false; img.hidden = true; img.removeAttribute('src');
+      ph.querySelector('figcaption').textContent = c.memory || '';
+      showVideo(day, c.video, vid, vload);
+    } else if (c.photo) {
+      ph.hidden = false; img.hidden = false; vid.hidden = true; vload.hidden = true; vid.removeAttribute('src');
+      img.src = c.photo; ph.querySelector('figcaption').textContent = c.memory || '';
+    } else { ph.hidden = true; img.removeAttribute('src'); vid.hidden = true; vload.hidden = true; vid.removeAttribute('src'); }
     $('#tFrom').textContent = `s láskou, ${DATA.od}`;
     ticket.classList.toggle('finale', day === 24);
     paintRedeem(false);
@@ -277,6 +285,35 @@
     if (c.photo) ph.querySelector('img').onload = placeNotches;
     setTimeout(() => modal.querySelector('.close').focus({ preventScroll: true }), 60);
   }
+  // video je zašifrované zvlášť a stiahne sa až teraz; rozšifrované zostane v pamäti len v tejto karte
+  const videoUrls = new Map();
+  async function videoUrl(v) {
+    if (videoUrls.has(v.src)) return videoUrls.get(v.src);
+    const p = (async () => {
+      const res = await fetch(v.src);
+      if (!res.ok) throw new Error('video ' + res.status);
+      const key = await crypto.subtle.importKey('raw', fromB64(DATA.mediaKey), { name: 'AES-GCM' }, false, ['decrypt']);
+      const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(v.iv) }, key, await res.arrayBuffer());
+      return URL.createObjectURL(new Blob([plain], { type: v.type || 'video/mp4' }));
+    })();
+    videoUrls.set(v.src, p);
+    p.catch(() => videoUrls.delete(v.src));
+    return p;
+  }
+  function showVideo(day, v, vid, vload) {
+    if (v.poster) { vid.poster = v.poster; vid.hidden = false; vload.hidden = true; } // náhľad hneď, kým sa video sťahuje
+    else { vid.hidden = true; vload.hidden = false; vload.textContent = 'Načítavam video…'; }
+    placeNotches();
+    videoUrl(v).then((url) => {
+      if (current !== day) return;
+      vid.onloadedmetadata = placeNotches;
+      const s = url + '#t=0.001'; // iOS inak nenakreslí prvý záber
+      if (vid.getAttribute('src') !== s) vid.src = s;
+      vload.hidden = true; vid.hidden = false;
+      placeNotches();
+    }).catch(() => { if (current === day) { vid.hidden = true; vload.hidden = false; vload.textContent = 'Video sa nepodarilo načítať, skús to znova'; } });
+  }
+
   // výrezy po stranách kupónu presne na úrovni perforácie
   function placeNotches() { const perf = ticket.querySelector('.perf'); ticket.style.setProperty('--cut', `${perf.offsetTop + 1}px`); }
   window.addEventListener('resize', () => { if (!modal.hidden) placeNotches(); });
@@ -305,6 +342,7 @@
   function closeCoupon() {
     if (modal.hidden || modal.classList.contains('closing')) return;
     modal.classList.add('closing');
+    $('#tPhoto video').pause();
     closeTimer = setTimeout(() => {
       modal.hidden = true; modal.classList.remove('closing');
       document.body.classList.remove('modal-open');

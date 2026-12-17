@@ -1,3 +1,5 @@
 tools/kupony.json
 .DS_Store
 tools/fotky/
+tools/.media-key
+tools/.media.json

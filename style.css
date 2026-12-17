@@ -440,6 +440,10 @@ body.locked .preview-bar { display: none; }
 .ticket-photo { margin: 18px auto 0; padding: 8px 8px 10px; width: min(250px, 80%); background: #fff; border-radius: 4px; box-shadow: 0 8px 18px rgba(60,30,0,.22); transform: rotate(-2.5deg); }
 .ticket-photo[hidden] { display: none; }
 .ticket-photo img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 2px; }
+.ticket-photo video { display: block; width: 100%; max-height: 62vh; object-fit: contain; border-radius: 2px; background: #111; }
+.ticket-photo video[hidden], .ticket-photo img[hidden], .ticket-photo .vload[hidden] { display: none; }
+.ticket-photo.is-video { transform: rotate(-1.2deg); width: min(280px, 86%); }
+.ticket-photo .vload { display: grid; place-items: center; aspect-ratio: 9 / 16; max-height: 62vh; margin: 0 auto; border-radius: 2px; background: #1b1430; color: #f3e7c9; font-size: .85rem; letter-spacing: .02em; }
 .ticket-photo figcaption { margin-top: 8px; font: 400 1.25rem/1.15 var(--script); color: #5a3a2a; }
 
 /* ---------- toast ---------- */
